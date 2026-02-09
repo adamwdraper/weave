@@ -200,6 +200,7 @@ npm run test
 - Use appropriate error types from `weave.errors`
 - Include meaningful error messages
 - Add error handling tests
+- For op argument binding failures, record spans with `_weave_unbound_args`, `_weave_unbound_kwargs`, and `_weave_bind_error` inputs so failed tool calls are visible
 
 ### Integration Testing
 

@@ -317,6 +317,7 @@ def _create_call(
     *args: Any,
     __weave: WeaveKwargs | None = None,
     use_stack: bool = True,
+    inputs_override: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> Call:
     """Create a call object for the given op.
@@ -334,12 +335,15 @@ def _create_call(
     """
     client = weave_client_context.require_weave_client()
 
-    pargs = None
-    if func._on_input_handler is not None:
-        pargs = func._on_input_handler(func, args, kwargs)
-    if not pargs:
-        pargs = _default_on_input_handler(func, args, kwargs)
-    inputs_with_defaults = pargs.inputs
+    if inputs_override is not None:
+        inputs_with_defaults = inputs_override
+    else:
+        pargs = None
+        if func._on_input_handler is not None:
+            pargs = func._on_input_handler(func, args, kwargs)
+        if not pargs:
+            pargs = _default_on_input_handler(func, args, kwargs)
+        inputs_with_defaults = pargs.inputs
 
     # This should probably be configurable, but for now we redact the api_key
     if "api_key" in inputs_with_defaults:
@@ -370,6 +374,24 @@ def _create_call(
         use_stack=use_stack,
         _call_id_override=preferred_call_id,
     )
+
+
+def _inputs_for_bind_error(
+    args: tuple[Any, ...], kwargs: dict[str, Any], error: OpCallError
+) -> dict[str, Any]:
+    return {
+        "_weave_unbound_args": list(args),
+        "_weave_unbound_kwargs": kwargs,
+        "_weave_bind_error": str(error),
+    }
+
+
+def _finish_call_with_exception(call: Call, op: Op, error: BaseException) -> None:
+    client = weave_client_context.require_weave_client()
+    client.finish_call(call, None, error, op=op)
+    current_call = call_context.get_current_call()
+    if current_call and current_call.id == call.id:
+        call_context.pop_call(call.id)
 
 
 def is_tracing_setting_disabled() -> bool:
@@ -456,7 +478,15 @@ def _call_sync_func(
     try:
         call = _create_call(op, *args, __weave=__weave, **kwargs)
     except OpCallError as e:
-        raise e
+        call = _create_call(
+            op,
+            *args,
+            __weave=__weave,
+            inputs_override=_inputs_for_bind_error(args, kwargs, e),
+            **kwargs,
+        )
+        _finish_call_with_exception(call, op, e)
+        raise
     except Exception as e:
         if get_raise_on_captured_errors():
             raise
@@ -599,7 +629,15 @@ async def _call_async_func(
     try:
         call = _create_call(op, *args, __weave=__weave, **kwargs)
     except OpCallError as e:
-        raise e
+        call = _create_call(
+            op,
+            *args,
+            __weave=__weave,
+            inputs_override=_inputs_for_bind_error(args, kwargs, e),
+            **kwargs,
+        )
+        _finish_call_with_exception(call, op, e)
+        raise
     except Exception as e:
         if get_raise_on_captured_errors():
             raise
@@ -731,7 +769,16 @@ def _call_sync_gen(
         # For generators, use_stack=False because we push when iteration starts,
         # not when the call is created. This avoids double-pushing.
         call = _create_call(op, *args, __weave=__weave, use_stack=False, **kwargs)
-    except OpCallError:
+    except OpCallError as e:
+        call = _create_call(
+            op,
+            *args,
+            __weave=__weave,
+            use_stack=False,
+            inputs_override=_inputs_for_bind_error(args, kwargs, e),
+            **kwargs,
+        )
+        _finish_call_with_exception(call, op, e)
         raise
     except Exception:
         if get_raise_on_captured_errors():
@@ -943,7 +990,16 @@ async def _call_async_gen(
         # For generators, use_stack=False because we push when iteration starts,
         # not when the call is created. This avoids double-pushing.
         call = _create_call(op, *args, __weave=__weave, use_stack=False, **kwargs)
-    except OpCallError:
+    except OpCallError as e:
+        call = _create_call(
+            op,
+            *args,
+            __weave=__weave,
+            use_stack=False,
+            inputs_override=_inputs_for_bind_error(args, kwargs, e),
+            **kwargs,
+        )
+        _finish_call_with_exception(call, op, e)
         raise
     except Exception:
         if get_raise_on_captured_errors():

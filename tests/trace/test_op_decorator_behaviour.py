@@ -1,4 +1,5 @@
 import inspect
+import json
 from typing import Any, get_type_hints
 
 import pytest
@@ -217,6 +218,25 @@ def test_sync_method_calls(client, weave_obj):
     calls = list(calls)
 
     assert len(calls) == 6
+
+
+def test_op_call_error_creates_span(client):
+    @weave.op
+    def my_tool(*, issue_id: str) -> dict:
+        return {"id": issue_id}
+
+    with pytest.raises(OpCallError):
+        my_tool(ticket_number="123")
+
+    calls = list(client.get_calls())
+    assert len(calls) == 1
+    call = calls[0]
+    assert call.inputs["_weave_unbound_args"] == []
+    assert call.inputs["_weave_unbound_kwargs"] == {"ticket_number": "123"}
+    assert "Error calling" in call.inputs["_weave_bind_error"]
+    exception = json.loads(call.exception)
+    assert exception["type"] == "OpCallError"
+    assert "Error calling" in exception["message"]
 
 
 @pytest.mark.asyncio
